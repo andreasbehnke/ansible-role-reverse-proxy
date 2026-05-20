@@ -1,0 +1,75 @@
+---
+  - name: create caddy system group
+    become: yes
+    group:
+      name: caddy
+      system: yes
+      state: present
+
+  - name: create caddy system user
+    become: yes
+    user:
+      name: caddy
+      group: caddy
+      system: yes
+      home: /var/lib/caddy
+      shell: /usr/sbin/nologin
+      create_home: yes
+
+  - name: create caddy directories
+    become: yes
+    file:
+      path: "{{ item }}"
+      state: directory
+      owner: caddy
+      group: caddy
+      mode: '0750'
+    loop:
+      - /etc/caddy
+      - /var/lib/caddy
+
+  # The Caddy team's build server returns a freshly-built binary on each
+  # request, with the requested plugin compiled in. We pin via sha256 so
+  # the role refuses to install an unexpected binary. To upgrade Caddy:
+  # fetch the new binary manually, sha256sum it, update the var, commit.
+  - name: download caddy binary with caddy-dns/desec plugin
+    become: yes
+    get_url:
+      url: "{{ caddy_binary_url }}"
+      dest: /usr/local/bin/caddy
+      checksum: "sha256:{{ caddy_binary_sha256 }}"
+      mode: '0755'
+      owner: root
+      group: root
+    notify: restart caddy
+
+  - name: install caddy systemd unit
+    become: yes
+    copy:
+      src: caddy.service
+      dest: /etc/systemd/system/caddy.service
+      owner: root
+      group: root
+      mode: '0644'
+    notify:
+      - reload systemd
+      - restart caddy
+
+  - name: render Caddyfile
+    become: yes
+    template:
+      src: Caddyfile.j2
+      dest: /etc/caddy/Caddyfile
+      # Contains the deSEC API token in cleartext; restrict to caddy + root.
+      owner: root
+      group: caddy
+      mode: '0640'
+    notify: reload caddy
+
+  - name: ensure caddy is enabled and running
+    become: yes
+    systemd:
+      name: caddy
+      enabled: yes
+      state: started
+      daemon_reload: yes

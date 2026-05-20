@@ -1,0 +1,35 @@
+{
+  email {{ reverse_proxy_acme_email }}
+}
+
+{% for host in groups['reverse_proxy_clients'] | sort %}
+{%   for route in hostvars[host].reverse_proxy_routes | default([]) %}
+{{ route.fqdn }} {
+  tls {
+    dns desec {
+      token {{ reverse_proxy_desec_token }}
+    }
+    # Skip the local propagation poll entirely (Caddy's certmagic poll
+    # is unreliable here — reports "not propagated" even when
+    # `dig @ns1.desec.io ...` from this host confirms the TXT is live).
+    # Instead, wait a fixed 2 min after writing the TXT so deSEC's NS
+    # cache layer + LE's recursive resolvers see the record, then hand
+    # off to LE for its own multi-resolver validation. 30 s wasn't
+    # enough — LE hit NXDOMAIN during secondary validation.
+    propagation_delay 2m
+    propagation_timeout -1
+  }
+
+  reverse_proxy {{ route.backend_url }} {
+{%     if route.backend_host_override is defined %}
+    header_up Host {{ route.backend_host_override }}
+{%     endif %}
+    transport http {
+      tls
+      tls_insecure_skip_verify
+    }
+  }
+}
+
+{%   endfor %}
+{% endfor %}
