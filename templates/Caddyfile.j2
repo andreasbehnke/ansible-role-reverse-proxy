@@ -1,13 +1,28 @@
-{
-  email {{ reverse_proxy_acme_email }}
-}
-
+{% set all_routes = [] %}
 {% for host in groups['reverse_proxy_clients'] | sort %}
 {%   for route in hostvars[host].reverse_proxy_routes | default([]) %}
+{%     set _ = all_routes.append(route) %}
+{%   endfor %}
+{% endfor %}
+{
+  email {{ reverse_proxy_acme_email }}
+{% if all_routes | selectattr('rate_limits', 'defined') | list | length > 0 %}
+  # rate_limit comes from the mholt/caddy-ratelimit plugin, which has no
+  # default place in Caddy's directive order.
+  order rate_limit before basic_auth
+{% endif %}
+}
+
+{% for route in all_routes %}
 {{ route.fqdn }} {
+{%   if route.tls | default('desec') == 'internal' %}
+  # Caddy's own CA: for a name that has no public DNS yet, tested with
+  # curl --resolve or a browser that accepts the certificate.
+  tls internal
+{%   else %}
   tls {
     dns desec {
-      token {{ reverse_proxy_desec_token }}
+      token {{ route.desec_token | default(reverse_proxy_desec_token) }}
     }
     # Skip the local propagation poll entirely (Caddy's certmagic poll
     # is unreliable here — reports "not propagated" even when
@@ -19,17 +34,42 @@
     propagation_delay 2m
     propagation_timeout -1
   }
+{%   endif %}
+{%   for name, value in (route.response_headers | default({})).items() %}
+  header {{ name }} "{{ value }}"
+{%   endfor %}
+{%   for limit in route.rate_limits | default([]) %}
+
+  rate_limit {
+    zone {{ limit.zone }} {
+{%     if limit.path is defined %}
+      match {
+        path {{ limit.path }}
+      }
+{%     endif %}
+      key {remote_host}
+      events {{ limit.events }}
+      window {{ limit.window }}
+    }
+  }
+{%   endfor %}
 
   reverse_proxy {{ route.backend_url }} {
-{%     if route.backend_host_override is defined %}
+{%   if route.backend_host_override is defined %}
     header_up Host {{ route.backend_host_override }}
-{%     endif %}
+{%   endif %}
+{%   if route.stream_close_delay is defined %}
+    # Keep WebSocket connections open across a config reload for this long,
+    # instead of closing them the moment the new config is loaded.
+    stream_close_delay {{ route.stream_close_delay }}
+{%   endif %}
+{%   if route.backend_tls | default(true) %}
     transport http {
       tls
       tls_insecure_skip_verify
     }
+{%   endif %}
   }
 }
 
-{%   endfor %}
 {% endfor %}
