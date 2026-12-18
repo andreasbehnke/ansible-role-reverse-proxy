@@ -5,14 +5,17 @@
     systemd:
       daemon_reload: yes
 
-  - name: reload caddy
-    become: yes
-    systemd:
-      name: caddy
-      state: reloaded
-
+  # Before "reload caddy": handlers run in the order they are listed here, and
+  # a new binary with a new Caddyfile has to be running before the Caddyfile
+  # is reloaded - the old process rejects directives of plugins it lacks.
   - name: restart caddy
     become: yes
     systemd:
       name: caddy
       state: restarted
+
+  - name: reload caddy
+    become: yes
+    systemd:
+      name: caddy
+      state: reloaded
