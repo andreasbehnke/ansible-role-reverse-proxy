@@ -11,6 +11,12 @@
   # default place in Caddy's directive order.
   order rate_limit before basic_auth
 {% endif %}
+{% if all_routes | selectattr('tls', 'defined') | selectattr('tls', 'equalto', 'internal') | list | length > 0 %}
+  # tls internal: Caddy runs unprivileged and cannot add its local CA to the
+  # system trust store, which it otherwise tries (and logs as an error) on
+  # every start.
+  skip_install_trust
+{% endif %}
 }
 
 {% for route in all_routes %}
